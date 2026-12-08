@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { RoleScorecard, ROLES, getEffectiveStatus } from "./App.jsx";
 import { REGIONS } from "./regions.js";
 import { computePriority, isDisqualified, companyKey, todayScore, cityScores, cityAccess, normalizeUrl } from "./scoring.js";
+import { PROMPTS } from "./rolePrompts.js";
 import { loadCustomRoles, loadStatusOverrides, loadDateAppliedOverrides, saveStatusOverrides, saveDateAppliedOverrides } from "./storage.js";
 
 const FONT = "'Inter', system-ui, sans-serif";
@@ -215,7 +216,42 @@ function Parts({ role }) {
   );
 }
 
-function RoleCard({ role, rank, showCity, action }) {
+function PromptButtons({ role }) {
+  const [copied, setCopied] = useState(null);
+  const c = CITY[role.city];
+  const copy = async (p) => {
+    const text = p.build(role, role.city);
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      // Clipboard blocked: fall back to a hidden textarea.
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand("copy"); } catch { /* ignore */ }
+      ta.remove();
+    }
+    setCopied(p.key);
+    setTimeout(() => setCopied((k) => (k === p.key ? null : k)), 1500);
+  };
+  return (
+    <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", marginTop: 10, paddingTop: 10, borderTop: "1px dashed #eee" }}>
+      <span style={{ fontSize: 10, fontWeight: 700, letterSpacing: "0.06em", textTransform: "uppercase", color: "#999", marginRight: 2 }}>Copy for Claude</span>
+      {PROMPTS.map((p, i) => (
+        <button key={p.key} onClick={() => copy(p)} title={`Copy the ${p.label.toLowerCase()} for ${role.company}`}
+          style={{ fontSize: 11, fontWeight: 600, padding: "4px 10px", borderRadius: 999, cursor: "pointer",
+            border: `1px solid ${copied === p.key ? c.color : "#ddd"}`, background: copied === p.key ? c.bg : "white", color: copied === p.key ? c.color : "#333" }}>
+          {copied === p.key ? "✓ Copied" : `${i + 1}. ${p.label}`}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function RoleCard({ role, rank, showCity, action, showPrompts }) {
   const [open, setOpen] = useState(rank === 1);
   const [more, setMore] = useState(false);
   const long = (role.why || "").length > 320;
@@ -259,6 +295,7 @@ function RoleCard({ role, rank, showCity, action }) {
           </div>
         </div>
       )}
+      {showPrompts && <PromptButtons role={role} />}
     </div>
   );
 }
@@ -297,7 +334,7 @@ function CityView({ city, onOpenAll, onChange }) {
       </div>
       {picks.length === 0 && <div style={{ fontSize: 13, color: "#666", padding: "12px 0" }}>Nothing left to apply to here. Add or rescore roles to refill this list.</div>}
       {picks.map((r, i) => (
-        <RoleCard key={`${city}-${r.id}`} role={r} rank={i + 1}
+        <RoleCard key={`${city}-${r.id}`} role={r} rank={i + 1} showPrompts
           action={city === "la"
             ? <button style={btn} onClick={onOpenAll}>Update status in tracker</button>
             : <button style={btn} onClick={() => setCity(r, "applied")}>✓ Mark applied</button>} />
