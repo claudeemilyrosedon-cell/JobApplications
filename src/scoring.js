@@ -348,7 +348,13 @@ export function cityScores(input) {
   const out = {};
   const laAccess = cityAccess(role, "la");
   out.la = laAccess === "none" ? null : { score: computePriority(role), access: laAccess };
-  for (const c of ["raleigh", "charlotte", "atlanta"]) out[c] = lifestyleScore(role, c);
+  for (const c of ["raleigh", "charlotte", "atlanta"]) {
+    // Hand-scored city roles keep the score they were researched with.
+    const o = role.cityOverrides && role.cityOverrides[c];
+    out[c] = o
+      ? { score: o.score, parts: o.parts, penalty: o.penalty || 0, drive: o.drive || "", why: o.why, access: cityAccess(role, c), curated: true }
+      : lifestyleScore(role, c);
+  }
   return out;
 }
 

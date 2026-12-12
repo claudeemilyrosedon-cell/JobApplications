@@ -149,3 +149,27 @@ export function saveDateAppliedOverrides(overrides) {
     console.error("Failed to save date applied overrides", err);
   }
 }
+
+// One-time move of saved data onto the built-in city roles (see migrate.js).
+// Runs on this browser's saved data before the app first renders.
+export function runLocalMigration(builtIns, migrate, cityStatusKey) {
+  try {
+    let cityStatus = {};
+    try { cityStatus = JSON.parse(localStorage.getItem(cityStatusKey) || "{}") || {}; } catch { /* ignore */ }
+    const result = migrate(builtIns, {
+      customRoles: loadCustomRoles(),
+      statusOverrides: loadStatusOverrides(),
+      dateAppliedOverrides: loadDateAppliedOverrides(),
+      jobDescriptions: loadJobDescriptions(),
+      cityStatus,
+    });
+    if (!result.changed) return;
+    localStorage.setItem(CUSTOM_ROLES_KEY, JSON.stringify(result.customRoles));
+    localStorage.setItem(STATUS_OVERRIDES_KEY, JSON.stringify(result.statusOverrides));
+    localStorage.setItem(DATE_APPLIED_OVERRIDES_KEY, JSON.stringify(result.dateAppliedOverrides));
+    localStorage.setItem(JOB_DESCRIPTIONS_KEY, JSON.stringify(result.jobDescriptions));
+    localStorage.removeItem(cityStatusKey);
+  } catch (err) {
+    console.error("Tracker migration failed", err);
+  }
+}

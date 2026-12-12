@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { RoleScorecard, ROLES, getEffectiveStatus } from "./App.jsx";
 import { REGIONS } from "./regions.js";
-import { computePriority, isDisqualified, companyKey, todayScore, cityScores, cityAccess, normalizeUrl } from "./scoring.js";
+import { computePriority, isDisqualified, companyKey, todayScore, cityScores, cityAccess } from "./scoring.js";
 import PromptButtons from "./PromptButtons.jsx";
-import { loadCustomRoles, loadStatusOverrides, loadDateAppliedOverrides, saveStatusOverrides, saveDateAppliedOverrides, onTrackerChange, notifyTrackerChange } from "./storage.js";
+import { loadCustomRoles, loadStatusOverrides, loadDateAppliedOverrides, saveStatusOverrides, saveDateAppliedOverrides, onTrackerChange } from "./storage.js";
 
 const FONT = "'Inter', system-ui, sans-serif";
 
@@ -37,16 +37,6 @@ function readHash() {
   return ["home", "la", "raleigh", "charlotte", "atlanta"].includes(h) ? h : "home";
 }
 
-// Statuses for the NC/Atlanta city roles (they aren't in the main tracker).
-const CITY_STATUS_KEY = "role-scorecard-city-status";
-function loadCityStatus() {
-  try { return JSON.parse(localStorage.getItem(CITY_STATUS_KEY) || "{}") || {}; } catch { return {}; }
-}
-function saveCityStatus(v) {
-  try { localStorage.setItem(CITY_STATUS_KEY, JSON.stringify(v)); } catch { /* ignore */ }
-  notifyTrackerChange();
-}
-
 // Every tracker role (built-in + added on the site) with its live status.
 function trackerRoles() {
   const overrides = loadStatusOverrides();
@@ -71,49 +61,51 @@ function toCard(r) {
   };
 }
 
-function regionRoles(key) {
-  const st = loadCityStatus();
-  return REGIONS[key].roles.map((r) => ({ ...r, city: key, status: st[`${key}-${r.id}`] || "unapplied" }));
-}
-
-// Tracker roles (built-in + added on the site) scored for a city with the
-// lifestyle formula. Roles she couldn't do from that city are left out.
-function trackerCityRoles(key) {
-  const curated = REGIONS[key].roles;
-  const curatedUrls = new Set(curated.map((r) => normalizeUrl(r.url)).filter(Boolean));
-  const curatedKeys = new Set(curated.map((r) => `${companyKey(r.company)}|${String(r.title).toLowerCase()}`));
+// Tracker roles scored for a city with the lifestyle formula (or the score
+// they were hand-researched with). Roles she couldn't do from that city are
+// left out. Every role here is also on the Home tracker.
+function cityRoles(key) {
   const out = [];
   for (const r of trackerRoles()) {
     if (["rejected", "closed"].includes(r.status) || r.closed) continue;
     if (isDisqualified(r) || !r.resumeVersion || r.duplicateOf || Number(r.tier) === 5) continue;
-    if (r.url && curatedUrls.has(normalizeUrl(r.url))) continue;
-    if (curatedKeys.has(`${companyKey(r.company)}|${String(r.title).toLowerCase()}`)) continue;
     const cs = cityScores(r)[key];
     if (!cs) continue;
-    const t = todayScore(r);
+    // Hand-researched city scores are used as researched; other roles get the
+    // same deadline and freshness adjustments as the LA tab.
+    const t = cs.curated ? { score: 0, base: 0, reasons: [], expired: false } : todayScore(r);
     if (t.expired) continue;
     out.push({
-      id: `t${r.num}`, num: r.num, source: "tracker", city: key,
+      id: r.num, num: r.num, city: key,
       company: r.company, title: r.title, location: r.location, salary: r.salary,
       fit: r.fit, hire: r.hire, resumeVersion: r.resumeVersion, status: r.status,
       parts: cs.parts, penalty: cs.penalty, drive: cs.drive,
       score: Math.max(0, Math.min(100, cs.score + (t.score - t.base))),
-      reasons: t.reasons, why: r.note, url: r.url,
+      reasons: t.reasons, why: cs.why || r.note, url: r.url,
     });
   }
-  return out;
+  return out.sort((a, b) => b.score - a.score || (b.fit || 0) - (a.fit || 0));
 }
 
-// Curated city roles plus tracker roles, best first.
-function cityRoles(key) {
-  return [...regionRoles(key), ...trackerCityRoles(key)].sort((a, b) => b.score - a.score || (b.fit || 0) - (a.fit || 0));
+// Roles applied to that are based in this city (or were researched for it).
+function appliedInCity(key) {
+  return trackerRoles()
+    .filter((r) => r.status !== "unapplied")
+    .filter((r) => (r.cityOverrides && r.cityOverrides[key]) || ["hybrid", "onsite"].includes(cityAccess(r, key)));
 }
 
 function formatToday() {
   return new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 }
 
-// Mark a tracker role applied from a city tab (same storage the tracker uses).
+// Set a tracker role's status from a city tab (same storage the tracker uses).
+function setTrackerStatus(num, status) {
+  if (status === "applied") return markTrackerApplied(num);
+  const st = loadStatusOverrides();
+  st[num] = status;
+  saveStatusOverrides(st);
+}
+
 function markTrackerApplied(num) {
   const st = loadStatusOverrides();
   st[num] = "applied";
@@ -124,9 +116,7 @@ function markTrackerApplied(num) {
 
 // Companies already applied to anywhere (tracker or city tabs), so today's picks skip them.
 function appliedCompanies() {
-  const set = new Set(trackerRoles().filter((r) => r.status !== "unapplied").map((r) => companyKey(r.company)));
-  for (const k of Object.keys(REGIONS)) for (const r of regionRoles(k)) if (r.status !== "unapplied") set.add(companyKey(r.company));
-  return set;
+  return new Set(trackerRoles().filter((r) => r.status !== "unapplied").map((r) => companyKey(r.company)));
 }
 
 // Today's picks for LA: same rules as the tracker's Today's Top 5, limited to LA-based or remote roles.
@@ -270,19 +260,10 @@ function CityView({ city, onOpenAll, onChange }) {
   const c = CITY[city];
   const [, bump] = useState(0);
   const picks = city === "la" ? laToday(5) : cityToday(city, 5);
-  const appliedHere = city === "la" ? [] : regionRoles(city).filter((r) => r.status !== "unapplied");
+  const appliedHere = city === "la" ? [] : appliedInCity(city);
 
   const setCity = (role, status) => {
-    if (role.source === "tracker") {
-      if (status === "applied") markTrackerApplied(role.num);
-      bump((x) => x + 1);
-      onChange?.();
-      return;
-    }
-    const st = loadCityStatus();
-    const key = `${city}-${role.id}`;
-    if (status === "unapplied") delete st[key]; else st[key] = status;
-    saveCityStatus(st);
+    setTrackerStatus(role.num, status);
     bump((x) => x + 1);
     onChange?.();
   };
@@ -296,7 +277,7 @@ function CityView({ city, onOpenAll, onChange }) {
       <div style={{ fontSize: 12, color: "#999", marginBottom: 14 }}>
         {city === "la"
           ? "Same rules as Today's Top 5 in the tracker: not yet applied, tier 1–3, LA-based or remote, newer postings and close deadlines rank higher. Skips companies you've already applied to."
-          : `${c.scale}. Not yet applied, one per company, skipping companies you've already applied to. Includes tracker roles you can do from here (remote, or based in ${c.label}). Mark a role applied and the next one moves up.`}
+          : `${c.scale}. Not yet applied, one per company, skipping companies you've already applied to. Every role you can do from here (remote, or based in ${c.label}), all from the Home tracker. Mark a role applied and the next one moves up.`}
       </div>
       {picks.length === 0 && <div style={{ fontSize: 13, color: "#666", padding: "12px 0" }}>Nothing left to apply to here. Add or rescore roles to refill this list.</div>}
       {picks.map((r, i) => (
@@ -315,11 +296,12 @@ function CityView({ city, onOpenAll, onChange }) {
           <summary style={{ fontSize: 13, fontWeight: 600, color: "#555", cursor: "pointer" }}>Applied in {c.label} ({appliedHere.length})</summary>
           <div style={{ marginTop: 8 }}>
             {appliedHere.map((r) => (
-              <div key={r.id} style={{ display: "flex", gap: 10, alignItems: "center", fontSize: 13, padding: "6px 0", borderBottom: "1px solid #f0f0f0" }}>
+              <div key={r.num} style={{ display: "flex", gap: 10, alignItems: "center", fontSize: 13, padding: "6px 0", borderBottom: "1px solid #f0f0f0" }}>
                 <span style={{ flex: 1 }}><b>{r.company}</b> · {r.title}</span>
                 <select value={r.status} onChange={(e) => setCity(r, e.target.value)} style={{ fontSize: 12 }}>
                   <option value="applied">Applied</option>
                   <option value="interviewing">Interviewing</option>
+                  <option value="no_response">No response</option>
                   <option value="rejected">Rejected</option>
                   <option value="closed">Closed</option>
                   <option value="unapplied">Undo (not applied)</option>

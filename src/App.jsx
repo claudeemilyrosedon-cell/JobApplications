@@ -6,8 +6,10 @@ import HiringManagerModal from "./HiringManagerModal.jsx";
 import TopFivePanel from "./TopFivePanel.jsx";
 import { computePriority, normalizeUrl, cityLine } from "./scoring.js";
 import { inArtifact, loadRemote } from "./runtime.js";
+import { CITY_TRACKER_ROLES } from "./cityTrackerRoles.js";
+import { migrateTrackerData, CITY_STATUS_KEY } from "./migrate.js";
 
-export const ROLES = [
+const LA_ROLES = [
   // TIER 1 — LA/Remote, Strong Fit, Apply Now
   { rank: 1, num: 51, resumeVersion: "D", applied: true, dateApplied: "Jul 13", status: "applied", dateApplied: "Jul 12, 2026", status: "applied", company: "Chaos Industries", title: "Chief of Staff to the CPO", location: "El Segundo, CA", remote: false, salary: "$175–250K", fit: 9, hire: "High", cos_path: "4–6 yrs", tier: 1, url: "https://job-boards.greenhouse.io/chaosindustries/jobs/5166427007", note: "PM background explicitly preferred. LA-based (El Segundo = 15 min from LA proper). Defense AI — $1B raised, El Segundo HQ. Owns OKRs, cross-functional execution, board prep. Security clearance question on application but role doesn't require it. Her spec writing + cross-functional PM scope + AI tools are direct matches. Best LA-based CoS on the entire list.", flag: "LA" },
   { rank: 2, num: 52, resumeVersion: "A", applied: true, dateApplied: "Jul 15", status: "applied", dateApplied: "Jul 15, 2026", status: "applied", company: "True Classic", title: "Chief of Staff", location: "Calabasas, CA", remote: false, salary: "Competitive (unlisted)", fit: 8, hire: "High", cos_path: "5–7 yrs", tier: 1, url: "https://job-boards.greenhouse.io/trueclassicteesllc/jobs/5188596008", note: "Calabasas is LA-adjacent (25 min). Reports to CEO, President, and Chief Transformation Officer. DTC apparel brand — her Green Street Digital DTC client work (Le Mieux, Mindworks) is a direct credential. 3x/week in-office. Wholesale channel acceleration, GTM ownership, ecommerce ops — her exact background. No consulting background required.", flag: "LA" },
@@ -206,6 +208,17 @@ export const ROLES = [
   { rank: 20, num: 127, company: "Anonymous cybersecurity (via Swooped) — MDR platform, 5M endpoints, 11M identities", title: "Chief of Staff (CPAO and CEO-adjacent)", location: "100% Remote", remote: true, salary: "$200-275K", fit: 6, hire: "High", cos_path: "4-6 yrs (CPAO and CEO-adjacent, growth-stage cybersecurity)", tier: 2, resumeVersion: "C", url: "https://www.linkedin.com/jobs/view/4443505598/", note: "Anonymous cybersecurity company via Swooped. MDR (Managed Detection and Response) platform with 24/7 human-led Security Operations Center. 5M endpoints, 11M identities secured worldwide. Growth-stage remote-first team making enterprise-grade cybersecurity accessible to businesses of all sizes. 100% fully remote. $200-275K — one of the highest confirmed salary ranges on the full 120-role list, alongside Philo ($240-280K LA) and Upwork ($229-384K). The salary ceiling at $275K is extraordinary for a fully remote role with no location friction. Role supports Chief People and Administration Officer (CPAO), CEO, and executive leadership team — not purely CEO-direct. The first and most prominently listed responsibility is board operating cadence ownership: draft through distribution, timeline management, stakeholder follow-through, Board materials and pre-reads. Board prep as the primary mandate is the most demanding responsibility she has documented the least — her steering committee materials and executive briefings are the closest analog but formal board deck authorship at a growth-stage company with investors and a board is a step beyond. Three things that map well. First, the executive operating system mandate — running initiative accountability, leadership follow-through, quarterly business reviews, and annual planning — is her most documented credential. Second, 8+ year bar she clears at 10+. Third, the program management discipline and follow-through disposition is documented throughout. Three gaps to name in the cover note. First, cybersecurity domain: zero background in MDR, SOC operations, endpoint security, identity security, or threat detection. The operating discipline transfers; the domain vocabulary is genuinely new. Second, board materials: board prep is the first listed responsibility and the most explicitly ownership-heavy mandate. Her experience is executive briefings and steering committee materials — not formal board deck authorship. Third, CPAO-adjacent: the primary reporting relationship is to the Chief People and Administration Officer, which is a different career track signal than CEO-direct CoS seats. Confirm with Swooped whether the CEO-direct element is substantive or incidental. Version C maps best to the operating system, strategic alignment, and executive communication mandates.", flag: "Remote" },
 ];
 
+// LA-search roles plus the Raleigh-Durham, Charlotte and Atlanta roles, so the
+// Home tracker lists every role the city tabs can show. City roles rank after
+// the LA roles in their tier, best priority first.
+export const ROLES = (() => {
+  const nextRank = {};
+  LA_ROLES.forEach((r) => { nextRank[r.tier] = Math.max(nextRank[r.tier] || 0, r.rank || 0); });
+  const city = [...CITY_TRACKER_ROLES].sort((a, b) => computePriority(b) - computePriority(a) || a.num - b.num)
+    .map((r) => ({ ...r, rank: (nextRank[r.tier] = (nextRank[r.tier] || 0) + 1) }));
+  return [...LA_ROLES, ...city];
+})();
+
 const TIER_META = {
   1: { label: "Apply Now", color: "#1baf7a", bg: "#E1F5EE", border: "#5DCAA5", desc: "LA or remote · Strong fit · Salary on target · COO path clear" },
   2: { label: "Apply — Review Location", color: "#2a78d6", bg: "#E6F1FB", border: "#85B7EB", desc: "Strong fit but requires relocation or significant remote stretch" },
@@ -308,6 +321,9 @@ const FLAG_STYLES = {
   "LA/Remote?": { bg: "#E1F5EE", color: "#085041", label: "📍 LA?" },
   "Bay Area": { bg: "#FAEEDA", color: "#633806", label: "🌉 Bay Area" },
   "Chicago": { bg: "#FAEEDA", color: "#633806", label: "🏙 Chicago" },
+  "Triangle": { bg: "#ECFDF5", color: "#047857", label: "📍 Raleigh-Durham" },
+  "Charlotte": { bg: "#FFFBEB", color: "#B45309", label: "📍 Charlotte" },
+  "Atlanta": { bg: "#F5F3FF", color: "#7C3AED", label: "📍 Atlanta" },
 };
 
 export function RoleScorecard() {
@@ -336,6 +352,18 @@ export function RoleScorecard() {
         if (cancelled) return;
         if (!state) { setRemoteStatus("unavailable"); return; }
         if (state.profile) setProfile(state.profile);
+        // Move saved data onto the built-in city roles, and save the result.
+        let cityStatus = {};
+        try { cityStatus = JSON.parse(localStorage.getItem(CITY_STATUS_KEY) || "{}") || {}; } catch { /* ignore */ }
+        const migrated = migrateTrackerData(ROLES, { ...state, cityStatus });
+        if (migrated.changed) {
+          Object.assign(state, migrated);
+          saveCustomRoles(migrated.customRoles);
+          saveStatusOverrides(migrated.statusOverrides);
+          saveDateAppliedOverrides(migrated.dateAppliedOverrides);
+          saveJobDescriptions(migrated.jobDescriptions);
+          try { localStorage.removeItem(CITY_STATUS_KEY); } catch { /* ignore */ }
+        }
         setCustomRoles(state.customRoles);
         setStatusOverrides(state.statusOverrides);
         setDateAppliedOverrides(state.dateAppliedOverrides);
