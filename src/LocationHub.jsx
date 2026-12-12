@@ -2,8 +2,8 @@ import { useEffect, useState } from "react";
 import { RoleScorecard, ROLES, getEffectiveStatus } from "./App.jsx";
 import { REGIONS } from "./regions.js";
 import { computePriority, isDisqualified, companyKey, todayScore, cityScores, cityAccess, normalizeUrl } from "./scoring.js";
-import { PROMPTS } from "./rolePrompts.js";
-import { loadCustomRoles, loadStatusOverrides, loadDateAppliedOverrides, saveStatusOverrides, saveDateAppliedOverrides } from "./storage.js";
+import PromptButtons from "./PromptButtons.jsx";
+import { loadCustomRoles, loadStatusOverrides, loadDateAppliedOverrides, saveStatusOverrides, saveDateAppliedOverrides, onTrackerChange, notifyTrackerChange } from "./storage.js";
 
 const FONT = "'Inter', system-ui, sans-serif";
 
@@ -44,6 +44,7 @@ function loadCityStatus() {
 }
 function saveCityStatus(v) {
   try { localStorage.setItem(CITY_STATUS_KEY, JSON.stringify(v)); } catch { /* ignore */ }
+  notifyTrackerChange();
 }
 
 // Every tracker role (built-in + added on the site) with its live status.
@@ -216,41 +217,6 @@ function Parts({ role }) {
   );
 }
 
-function PromptButtons({ role }) {
-  const [copied, setCopied] = useState(null);
-  const c = CITY[role.city];
-  const copy = async (p) => {
-    const text = p.build(role, role.city);
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      // Clipboard blocked: fall back to a hidden textarea.
-      const ta = document.createElement("textarea");
-      ta.value = text;
-      ta.style.position = "fixed";
-      ta.style.opacity = "0";
-      document.body.appendChild(ta);
-      ta.select();
-      try { document.execCommand("copy"); } catch { /* ignore */ }
-      ta.remove();
-    }
-    setCopied(p.key);
-    setTimeout(() => setCopied((k) => (k === p.key ? null : k)), 1500);
-  };
-  return (
-    <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", marginTop: 10, paddingTop: 10, borderTop: "1px dashed #eee" }}>
-      <span style={{ fontSize: 10, fontWeight: 700, letterSpacing: "0.06em", textTransform: "uppercase", color: "#999", marginRight: 2 }}>Copy for Claude</span>
-      {PROMPTS.map((p, i) => (
-        <button key={p.key} onClick={() => copy(p)} title={`Copy the ${p.label.toLowerCase()} for ${role.company}`}
-          style={{ fontSize: 11, fontWeight: 600, padding: "4px 10px", borderRadius: 999, cursor: "pointer",
-            border: `1px solid ${copied === p.key ? c.color : "#ddd"}`, background: copied === p.key ? c.bg : "white", color: copied === p.key ? c.color : "#333" }}>
-          {copied === p.key ? "✓ Copied" : `${i + 1}. ${p.label}`}
-        </button>
-      ))}
-    </div>
-  );
-}
-
 function RoleCard({ role, rank, showCity, action, showPrompts }) {
   const [open, setOpen] = useState(rank === 1);
   const [more, setMore] = useState(false);
@@ -295,7 +261,7 @@ function RoleCard({ role, rank, showCity, action, showPrompts }) {
           </div>
         </div>
       )}
-      {showPrompts && <PromptButtons role={role} />}
+      {showPrompts && <PromptButtons role={role} cityKey={role.city} color={c.color} bg={c.bg} />}
     </div>
   );
 }
@@ -376,7 +342,7 @@ function HomeView({ lists, go }) {
       <div style={{ maxWidth: 900, margin: "0 auto", padding: "1.25rem 1rem 0" }}>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 10, marginBottom: 12 }}>
           {["la", "raleigh", "charlotte", "atlanta"].map((k) => {
-            const top = lists[k][0];
+            const top = (k === "la" ? laToday(1) : cityToday(k, 1))[0]; // same #1 as that tab's Top 5
             const c = CITY[k];
             return (
               <div key={k} onClick={() => go(k)} style={{ cursor: "pointer", border: `1.5px solid ${c.color}33`, background: c.bg, borderRadius: 12, padding: "10px 12px" }}>
@@ -420,6 +386,10 @@ export default function LocationHub() {
   }, []);
 
   const refresh = () => setLists({ la: laRoles(), raleigh: cityRoles("raleigh"), charlotte: cityRoles("charlotte"), atlanta: cityRoles("atlanta") });
+
+  // Re-rank every tab whenever roles are added, imported or change status
+  // (on this page or in another browser tab).
+  useEffect(() => onTrackerChange(refresh), []);
 
   const go = (key) => {
     refresh();

@@ -8,6 +8,45 @@ const DATE_APPLIED_OVERRIDES_KEY = "role-scorecard-date-applied";
 
 const EMPTY_PROFILE = { context: "", resumes: [] };
 
+// ---- Change signal ----
+// Fired after roles, statuses or applied dates are saved so every view (Home,
+// LA, Raleigh-Durham, Charlotte, Atlanta) re-ranks its Top 5 right away.
+// Deferred so saves made inside a React state update don't trigger a render
+// of another component mid-render; several saves in a row fire once.
+const CHANGE_EVENT = "tracker-changed";
+const WATCHED_KEYS = new Set([CUSTOM_ROLES_KEY, STATUS_OVERRIDES_KEY, DATE_APPLIED_OVERRIDES_KEY, "role-scorecard-city-status"]);
+let changeTimer = null;
+
+export function notifyTrackerChange() {
+  if (typeof window === "undefined") return;
+  clearTimeout(changeTimer);
+  changeTimer = setTimeout(() => window.dispatchEvent(new Event(CHANGE_EVENT)), 0);
+}
+
+// Calls fn on every change here, and when another browser tab saves.
+// Returns an unsubscribe function.
+export function onTrackerChange(fn) {
+  if (typeof window === "undefined") return () => {};
+  const onStorage = (e) => { if (!e.key || WATCHED_KEYS.has(e.key)) fn(); };
+  window.addEventListener(CHANGE_EVENT, fn);
+  window.addEventListener("storage", onStorage);
+  return () => {
+    window.removeEventListener(CHANGE_EVENT, fn);
+    window.removeEventListener("storage", onStorage);
+  };
+}
+
+// Copies tracker data loaded from the Claude artifact's durable storage into
+// localStorage, so the city tabs (which read localStorage) see the same roles.
+export function mirrorToLocal({ customRoles, statusOverrides, dateAppliedOverrides } = {}) {
+  try {
+    if (customRoles) localStorage.setItem(CUSTOM_ROLES_KEY, JSON.stringify(customRoles));
+    if (statusOverrides) localStorage.setItem(STATUS_OVERRIDES_KEY, JSON.stringify(statusOverrides));
+    if (dateAppliedOverrides) localStorage.setItem(DATE_APPLIED_OVERRIDES_KEY, JSON.stringify(dateAppliedOverrides));
+  } catch { /* ignore */ }
+  notifyTrackerChange();
+}
+
 export function loadProfile() {
   try {
     const raw = localStorage.getItem(PROFILE_KEY);
@@ -43,6 +82,7 @@ export function saveCustomRoles(roles) {
   try {
     remote.saveCustomRoles(roles);
     localStorage.setItem(CUSTOM_ROLES_KEY, JSON.stringify(roles));
+    notifyTrackerChange();
   } catch (err) {
     console.error("Failed to save custom roles", err);
   }
@@ -63,6 +103,7 @@ export function saveStatusOverrides(overrides) {
   try {
     remote.saveStatusOverrides(overrides);
     localStorage.setItem(STATUS_OVERRIDES_KEY, JSON.stringify(overrides));
+    notifyTrackerChange();
   } catch (err) {
     console.error("Failed to save status overrides", err);
   }
@@ -103,6 +144,7 @@ export function saveDateAppliedOverrides(overrides) {
   try {
     remote.saveDateApplied(overrides);
     localStorage.setItem(DATE_APPLIED_OVERRIDES_KEY, JSON.stringify(overrides));
+    notifyTrackerChange();
   } catch (err) {
     console.error("Failed to save date applied overrides", err);
   }

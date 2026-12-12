@@ -9,6 +9,7 @@ const STATUS_OPTIONS = [
   ["closed", "✕ Closed"],
 ];
 import { topFive, whyLine, firstAction } from "./scoring.js";
+import PromptButtons from "./PromptButtons.jsx";
 
 function buildApplyPrompt(picks) {
   const list = picks
@@ -80,6 +81,10 @@ export default function TopFivePanel({ roles, getStatus, onSetStatus, onOpenRole
                 >
                   {STATUS_OPTIONS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
                 </select>
+              </div>
+              <div style={{ flexBasis: "100%", paddingLeft: 24 }}>
+                <PromptButtons compact cityKey="la" color="#1D4ED8" bg="#EFF6FF"
+                  role={{ ...p.role, score: p.score, why: p.role.note }} />
               </div>
             </div>
           ))}

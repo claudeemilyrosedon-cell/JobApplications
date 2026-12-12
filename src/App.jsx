@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { loadProfile, saveProfile, loadCustomRoles, saveCustomRoles, loadStatusOverrides, saveStatusOverrides, loadJobDescriptions, saveJobDescriptions, loadDateAppliedOverrides, saveDateAppliedOverrides } from "./storage.js";
+import { loadProfile, saveProfile, loadCustomRoles, saveCustomRoles, loadStatusOverrides, saveStatusOverrides, loadJobDescriptions, saveJobDescriptions, loadDateAppliedOverrides, saveDateAppliedOverrides, mirrorToLocal } from "./storage.js";
 import ProfileModal from "./ProfileModal.jsx";
 import AddRoleModal from "./AddRoleModal.jsx";
 import HiringManagerModal from "./HiringManagerModal.jsx";
@@ -340,6 +340,7 @@ export function RoleScorecard() {
         setStatusOverrides(state.statusOverrides);
         setDateAppliedOverrides(state.dateAppliedOverrides);
         setJobDescriptions(state.jobDescriptions);
+        mirrorToLocal(state);
         setRemoteStatus("ready");
       })
       .catch(() => { if (!cancelled) setRemoteStatus("unavailable"); });
